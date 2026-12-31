@@ -470,6 +470,15 @@ function closeModal() {
 // NAVIGATION
 // ══════════════════════════════════════════════
 function switchScreen(name, btn) {
+  // Close overlays without leaving the page
+  if (isRecipeOpen()) closeRecipeOverlay(false);
+  if (isArticleOpen()) {
+    const detailEl = document.getElementById('article-detail');
+    const listEl = document.getElementById('article-list');
+    if (detailEl) detailEl.style.display = 'none';
+    if (listEl) listEl.style.display = 'flex';
+    if (overlayKind === 'article') overlayKind = null;
+  }
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   const el = document.getElementById('s-' + name);
@@ -545,13 +554,15 @@ window.showArticle = (id) => {
   const detailEl = document.getElementById('article-detail');
   detailEl.style.display = 'block';
   detailEl.innerHTML = `
-    <button onclick="renderKnowledgeList()" style="background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px;margin-bottom:20px;display:flex;align-items:center;gap:6px">← Zurück</button>
+    <button onclick="closeArticleOverlay(false)" style="background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px;margin-bottom:20px;display:flex;align-items:center;gap:6px">← Zurück</button>
     <span style="background:var(--surface2);border-radius:20px;padding:4px 12px;font-size:10px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase">${a.cat}</span>
     <h2 style="font-family:'Playfair Display';font-size:26px;margin:12px 0 22px;line-height:1.2;color:var(--text)">${a.emoji} ${a.title}</h2>
     <div class="article-content">${a.content.replace(/\\n/g, '<br>')}</div>
     <div style="display:flex;justify-content:flex-end;padding:32px 0 40px">
-      <button onclick="renderKnowledgeList()" class="btn-accent" style="border-radius:50px;padding:14px 28px;font-size:15px">← Zurück</button>
+      <button onclick="closeArticleOverlay(false)" class="btn-accent" style="border-radius:50px;padding:14px 28px;font-size:15px">← Zurück</button>
     </div>`;
+  pushOverlay('article');
+
 };
 
 // ══════════════════════════════════════════════
@@ -617,66 +628,90 @@ window.showRecipeDetail = (id) => {
   document.getElementById('detail-tags').innerHTML = (r.tags || []).map(t =>
     `<span style="background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:4px 12px;font-size:11px;color:var(--muted)">${t}</span>`).join('');
   document.getElementById('detail-screen').classList.add('active');
-  openDetailHistory();
+  pushOverlay('recipe');
 };
 
-// ── Detail back: history trap + swipe (prevents browser/page close) ──
-let detailOpen = false;
-let touchStartX = 0, touchStartY = 0, isSwipingOnDetail = false;
+// ── Overlay back: history trap + swipe (Rezept + Wissen) ──
+let overlayKind = null; // 'recipe' | 'article' | null
+let touchStartX = 0, touchStartY = 0, isEdgeSwipe = false;
 
-function openDetailHistory() {
-  if (!detailOpen) {
-    history.pushState({ carnivoreDetail: true }, '');
-    detailOpen = true;
-  }
+function pushOverlay(kind) {
+  if (overlayKind === kind) return;
+  history.pushState({ carnivoreOverlay: kind }, '');
+  overlayKind = kind;
 }
-function closeDetail() {
-  document.getElementById('detail-screen').classList.remove('active');
-  if (detailOpen) {
-    detailOpen = false;
-    // Avoid double-pop if already going back via history
-    if (history.state && history.state.carnivoreDetail) {
+
+function closeRecipeOverlay(fromPop) {
+  const ds = document.getElementById('detail-screen');
+  if (ds) ds.classList.remove('active');
+  if (overlayKind === 'recipe') {
+    overlayKind = null;
+    if (!fromPop && history.state && history.state.carnivoreOverlay === 'recipe') {
       history.back();
     }
   }
 }
-window.addEventListener('popstate', (e) => {
-  const ds = document.getElementById('detail-screen');
-  if (ds && ds.classList.contains('active')) {
-    detailOpen = false;
-    ds.classList.remove('active');
+
+function closeArticleOverlay(fromPop) {
+  const detailEl = document.getElementById('article-detail');
+  const listEl = document.getElementById('article-list');
+  if (detailEl) detailEl.style.display = 'none';
+  if (listEl) listEl.style.display = 'flex';
+  if (overlayKind === 'article') {
+    overlayKind = null;
+    if (!fromPop && history.state && history.state.carnivoreOverlay === 'article') {
+      history.back();
+    }
+  }
+}
+
+function closeDetail() {
+  closeRecipeOverlay(false);
+}
+
+window.addEventListener('popstate', () => {
+  if (overlayKind === 'recipe') {
+    closeRecipeOverlay(true);
+  } else if (overlayKind === 'article') {
+    closeArticleOverlay(true);
   }
 });
 
-document.addEventListener('touchstart', (e) => {
+function isArticleOpen() {
+  const el = document.getElementById('article-detail');
+  return el && el.style.display === 'block';
+}
+function isRecipeOpen() {
   const ds = document.getElementById('detail-screen');
-  if (!ds || !ds.classList.contains('active')) return;
+  return ds && ds.classList.contains('active');
+}
+
+document.addEventListener('touchstart', (e) => {
+  if (!isRecipeOpen() && !isArticleOpen()) return;
   touchStartX = e.changedTouches[0].screenX;
   touchStartY = e.changedTouches[0].screenY;
-  // Edge swipe from left – claim it so browser doesn't go back/close
-  if (touchStartX < 40) {
-    isSwipingOnDetail = true;
-  }
+  if (touchStartX < 40) isEdgeSwipe = true;
 }, { passive: true });
 
 document.addEventListener('touchmove', (e) => {
-  if (!isSwipingOnDetail) return;
+  if (!isEdgeSwipe) return;
+  if (!isRecipeOpen() && !isArticleOpen()) { isEdgeSwipe = false; return; }
   const dx = e.changedTouches[0].screenX - touchStartX;
   const dy = e.changedTouches[0].screenY - touchStartY;
-  // Horizontal swipe dominates → block browser gesture
   if (Math.abs(dx) > Math.abs(dy) && dx > 10) {
     e.preventDefault();
   }
 }, { passive: false });
 
 document.addEventListener('touchend', (e) => {
-  if (!isSwipingOnDetail) return;
+  if (!isEdgeSwipe) return;
   const dx = e.changedTouches[0].screenX - touchStartX;
   const dy = Math.abs(e.changedTouches[0].screenY - touchStartY);
   if (dx > 60 && dy < 80) {
-    closeDetail();
+    if (isRecipeOpen()) closeRecipeOverlay(false);
+    else if (isArticleOpen()) closeArticleOverlay(false);
   }
-  isSwipingOnDetail = false;
+  isEdgeSwipe = false;
 }, { passive: true });
 
 window.openAddRecipeModal = () => {
